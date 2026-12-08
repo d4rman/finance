@@ -718,6 +718,13 @@ async function renderMonth(y, m) {
       <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px">${yearSel}</div>
       <div style="display:flex;gap:6px;flex-wrap:wrap">${monthSel}</div>
     </div>
+    <div class="card">
+      <div class="card-title">📋 Отчёт по часам за ${MR[m]} ${y}</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button class="btn" onclick="copyHoursReport()">Скопировать текстом</button>
+        <button class="btn btn-ghost" onclick="downloadHoursCSV()">Скачать CSV</button>
+      </div>
+    </div>
     <div class="grid3" style="margin-bottom:14px">
       <div class="stat"><div class="stat-l">Брутто за месяц</div><div class="stat-v Y">${N(totalBrutto)} zł</div></div>
       <div class="stat"><div class="stat-l">Нетто за месяц</div><div class="stat-v G">${N(totalNetto)} zł</div><div class="stat-s">план ${N(ws.salary/ws.std_hours*(ws.salary>0?ws.std_hours:160))} zł</div></div>
@@ -767,6 +774,60 @@ async function renderMonth(y, m) {
         </div>`).join('')}
     </div>`:''}
   `;
+}
+
+// ── HOURS REPORT ───────────────────────────────────────────────────
+const fmtNum = v => String(Math.round((v||0)*100)/100).replace('.',',');
+// Days of the selected month with hours, bonus or manual_netto
+function reportDays(y,m){
+  const out=[];
+  for(let d=1;d<=new Date(y,m+1,0).getDate();d++){
+    const dd=cache[DK(y,m,d)]; if(!dd) continue;
+    const tot=(dd.h0||0)+(dd.h20||0)+(dd.h50||0)+(dd.h100||0);
+    if(tot||dd.bonus||dd.manual_netto)
+      out.push({d,dd,tot,wd:['вс','пн','вт','ср','чт','пт','сб'][new Date(y,m,d).getDay()]});
+  }
+  return out;
+}
+async function copyHoursReport(){
+  const y=currentMonthY,m=currentMonthM,mm=String(m+1).padStart(2,'0');
+  const ws=await getWS(`${y}-${mm}`);
+  const c=monthCalc(cache,ws,y,m), rows=reportDays(y,m);
+  const lines=[`Отчёт по часам: ${MR[m]} ${y}`,
+    `Оклад ${fmtNum(ws.salary)} zł, норма ${fmtNum(ws.std_hours)} ч, ставка ${fmtNum(ws.salary/ws.std_hours)} zł/ч, ulga ${ws.ulga?'да':'нет'}`,''];
+  rows.forEach(({d,dd,tot,wd})=>{
+    const parts=[['h0','обычные'],['h20','ночные'],['h50','50%'],['h100','100%']]
+      .filter(([k])=>dd[k]).map(([k,l])=>`${fmtNum(dd[k])} ч ${l}`);
+    if(dd.bonus) parts.push(`бонус ${fmtNum(dd.bonus)} zł`);
+    if(dd.manual_netto) parts.push(`нетто вручную ${fmtNum(dd.manual_netto)} zł`);
+    lines.push(`${String(d).padStart(2,'0')}.${mm} (${wd}): ${parts.join(', ')} | всего ${fmtNum(tot)} ч`);
+  });
+  const bonus=rows.reduce((s,r)=>s+(r.dd.bonus||0),0);
+  lines.push('',`ИТОГО: ${fmtNum(c.totalHours)} ч (обычные ${fmtNum(c.h0)}, ночные ${fmtNum(c.h20)}, 50% ${fmtNum(c.h50)}, 100% ${fmtNum(c.h100)})`,
+    `Рабочих дней: ${rows.filter(r=>r.tot>0).length}, бонусы: ${fmtNum(bonus)} zł`,
+    `Брутто по боту: ${fmtNum(c.totalBrutto)} zł, нетто по боту: ${fmtNum(c.totalNetto)} zł`);
+  const text=lines.join('\n');
+  try{ await navigator.clipboard.writeText(text); }
+  catch(e){
+    // Safari fallback: clipboard API can fail after an await (user gesture lost)
+    const ta=document.createElement('textarea');
+    ta.value=text; ta.setAttribute('readonly',''); ta.style.cssText='position:fixed;top:0;left:0;opacity:0';
+    document.body.appendChild(ta); ta.select(); ta.setSelectionRange(0,text.length);
+    const ok=document.execCommand('copy'); ta.remove();
+    if(!ok){toast('❌ Не удалось скопировать');return;}
+  }
+  toast('✅ Отчёт скопирован');
+}
+function downloadHoursCSV(){
+  const y=currentMonthY,m=currentMonthM,mm=String(m+1).padStart(2,'0');
+  const rows=[['date','weekday','h0_obychnye','h20_nochnye','h50','h100','total_h','bonus','manual_netto'].join(';')];
+  reportDays(y,m).forEach(({d,dd,tot,wd})=>rows.push([DK(y,m,d),wd,dd.h0,dd.h20,dd.h50,dd.h100,tot,dd.bonus,dd.manual_netto].map(v=>typeof v==="string"?v:fmtNum(v)).join(';')));
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob(['﻿'+rows.join('\r\n')],{type:'text/csv;charset=utf-8'}));
+  a.download=`chasy_${y}-${mm}.csv`;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+  toast('✅ CSV скачан');
 }
 
 // ── GOALS ──────────────────────────────────────────────────────────
